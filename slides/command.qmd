@@ -1,0 +1,546 @@
+---
+title: "Command | Design Pattern"
+subtitle: "CS 276: Game Development"
+author:
+  - name: Lucas P. Cordova, Ph.D.
+    affiliation: Willamette University
+    email: lpcordova@willamette.edu
+    website: https://lpcordova.com
+format:
+  html: default
+  revealjs:
+    output-file: command-slides
+    scrollable: true
+    slide-level: 3
+    incremental: false
+    chalkboard: true
+    fig-cap-location: bottom
+    tbl-cap-location: top
+    toc: true
+    toc-level: 1
+    toc-depth: 1
+  pdf: 
+    -output-file: command.pdf
+execute:
+  echo: false
+  warning: false
+page-layout: full
+abstract: |
+    This workshop covers the command design pattern.
+---
+
+
+## Game Programming Patterns Demo {background-color="#0A9396"}
+
+### Code Examples
+
+There is a Unity repo that contains the code examples for all the design patterns we've covered so far. You can find it here: [https://github.com/LucasCordova/game-programming-patterns-demo](https://github.com/LucasCordova/game-programming-patterns-demo).
+
+## Command Pattern {background-color="#0A9396"}
+
+
+### One of the original Gang of Four patterns
+
+The command pattern is useful whenever you want to track a specific series of actions.
+
+You've likely seen the command pattern at work if you've played a game that uses undo/redo functionality or keeps your input history in a list.
+
+Imagine a strategy game where the user can plan several turns before actually executing them. That's the command pattern.
+
+## What is the Command Pattern? {background-color="#0A9396"}
+
+### Encapsulating Actions as Objects
+
+Instead of invoking a method directly, the command pattern allows you to encapsulate one or more method calls as a "command object."
+
+::: {.columns}
+::: {.column width="60%"}
+Storing these command objects in a collection like a queue or a stack allows you to control the timing of their execution. This functions as a small buffer. You can then potentially delay a series of actions for later playback or undo them.
+:::
+::: {.column width="40%"}
+```{mermaid}
+graph TD
+    A[Client] -->|Creates| B[Command Object]
+    B -->|Stored in| C[Stack/Queue]
+    C -->|Executed by| D[Invoker]
+    D -->|Calls| E[Execute Method]
+    E -->|Affects| F[Receiver]
+```
+:::
+:::
+
+## Storing Actions with the Command Pattern {background-color="#0A9396"}
+
+### Benefits
+
+To implement the command pattern, you need a general object that will contain your action. This command object will hold what logic to perform and how to undo it.
+
+Key benefits:
+
+- Decouples the object that invokes the operation from the one that performs it
+- Allows you to parameterize objects with different requests
+- Enables undo/redo functionality
+- Supports queuing and logging requests
+- Supports macro operations (composite commands)
+
+## The Command Object and Command Invoker {background-color="#0A9396"}
+
+### Core Components
+
+There are a number of ways to implement this, but here's one version that uses an interface:
+
+In this case, every gameplay action will apply the `ICommand` interface (you could also implement this with an abstract class).
+
+Each command object will be responsible for its own `Execute` and `Undo` methods. Thus, adding more commands to your game won't affect any existing ones.
+
+You'll need another class to execute and undo commands. Create a `CommandInvoker` class. In addition to the `ExecuteCommand` and `UndoCommand` methods, it has an undo stack to hold the sequence of command objects.
+
+## Example: Undoable Movement {background-color="#0A9396"}
+
+### Use Case
+
+Let's imagine you want to move your player around a maze in your application. You could create a PlayerMover responsible for shifting the player's position:
+
+```csharp
+public class PlayerMover : MonoBehaviour
+{
+    public void Move(Vector3 movement)
+    {
+        Vector3 destination = transform.position + movement;
+        transform.position = destination;
+    }
+
+    public bool IsValidMove(Vector3 movement)
+    {
+        return !Physics.Raycast(transform.position, movement, 
+                                k_BoardSpacing, m_ObstacleLayer);
+    }
+}
+```
+
+You'll pass in a Vector3 into the Move method to guide the player along the four compass directions. You can also use a raycast to detect the walls in the appropriate LayerMask. Of course, implementing what you want to apply to the command pattern is separate from the pattern itself.
+
+## Player Movement in the Sample {background-color="#0A9396"}
+
+### Implementing MoveCommand
+
+To follow the command pattern, capture the `PlayerMover's Move` method as an object. Instead of calling `Move` directly, create a new class, `MoveCommand`, that implements the `ICommand` interface:
+
+`ICommand` requires an `Execute` method to store what you're trying to accomplish. Whatever logic you want to accomplish goes in here, so invoke `Move` with the movement vector.
+
+## ICommand Interface {background-color="#0A9396"}
+
+### The Foundation
+
+```csharp
+namespace DesignPatterns.Command
+{
+    // interface to wrap your actions in a "command object"
+    public interface ICommand
+    {
+        public void Execute();
+        public void Undo();
+    }
+}
+```
+
+This simple interface defines the contract that all command objects must follow. Every command must be able to execute its action and undo it.
+
+## CommandInvoker {background-color="#0A9396"}
+
+### Managing Command Execution
+
+```csharp
+public class CommandInvoker
+{
+    // Stack of command objects to undo
+    private static Stack<ICommand> s_UndoStack = new Stack<ICommand>();
+
+    // Second stack of redoable commands
+    private static Stack<ICommand> s_RedoStack = new Stack<ICommand>();
+
+    // Execute a command object directly and save to the undo stack
+    public static void ExecuteCommand(ICommand command)
+    {
+        command.Execute();
+        s_UndoStack.Push(command);
+
+        // Clear out the redo stack if we make a new move
+        s_RedoStack.Clear();
+    }
+
+    public static void UndoCommand()
+    {
+        // If we have commands to undo
+        if (s_UndoStack.Count > 0)
+        {
+            ICommand activeCommand = s_UndoStack.Pop();
+            s_RedoStack.Push(activeCommand);
+            activeCommand.Undo();
+        }
+    }
+
+    public static void RedoCommand()
+    {
+        // If we have commands to redo
+        if (s_RedoStack.Count > 0)
+        {
+            ICommand activeCommand = s_RedoStack.Pop();
+            s_UndoStack.Push(activeCommand);
+            activeCommand.Execute();
+        }
+    }
+}
+```
+
+## CommandInvoker Architecture {background-color="#0A9396"}
+
+### Undo/Redo Stack Management
+
+::: {.columns}
+::: {.column width="50%"}
+The CommandInvoker maintains two stacks:
+
+- **Undo Stack**: Commands that have been executed
+- **Redo Stack**: Commands that have been undone
+
+When a new command is executed, the redo stack is cleared. This ensures that branching history is not maintained.
+:::
+::: {.column width="50%"}
+```{mermaid}
+graph TD
+    A[ExecuteCommand] -->|Push| B[Undo Stack]
+    B -->|Pop| C[UndoCommand]
+    C -->|Push| D[Redo Stack]
+    D -->|Pop| E[RedoCommand]
+    E -->|Push| B
+    A -->|Clear| D
+```
+:::
+:::
+
+## MoveCommand Implementation {background-color="#0A9396"}
+
+### Concrete Command Example
+
+```csharp
+namespace DesignPatterns.Command
+{
+    // An example of a simple command object, implementing ICommand
+    public class MoveCommand : ICommand
+    {
+        private PlayerMover m_PlayerMover;
+        private Vector3 m_MoveVector;
+
+        // Constructor
+        public MoveCommand(PlayerMover player, Vector3 moveVector)
+        {
+            this.m_PlayerMover = player;
+            this.m_MoveVector = moveVector;
+        }
+
+        // Logic of thing to do goes here
+        public void Execute()
+        {
+            // Add point to path visualization
+            m_PlayerMover.PlayerPath.AddToPath(
+                m_PlayerMover.transform.position + m_MoveVector);
+
+            // Move by vector
+            m_PlayerMover.Move(m_MoveVector);
+        }
+
+        // Undo logic goes here
+        public void Undo()
+        {
+            // Move opposite direction
+            m_PlayerMover.Move(-m_MoveVector);
+
+            // Remove point from path visualization
+            m_PlayerMover.PlayerPath.RemoveFromPath();
+        }
+    }
+}
+```
+
+## Using MoveCommand {background-color="#0A9396"}
+
+### Button Inputs Example
+
+```csharp
+private void RunPlayerCommand(PlayerMover playerMover, Vector3 movement)
+{
+    if (playerMover == null)
+    {
+        return;
+    }
+
+    // check if movement is unobstructed
+    if (playerMover.IsValidMove(movement))
+    {
+        // issue the command and save to undo stack
+        ICommand command = new MoveCommand(playerMover, movement);
+
+        // we run the command immediately here, but you can also 
+        // delay this for extra control over the timing
+        CommandInvoker.ExecuteCommand(command);
+    }
+}
+
+private void OnUndoInput()
+{
+    CommandInvoker.UndoCommand();
+}
+
+private void OnRedoInput()
+{
+    CommandInvoker.RedoCommand();
+}
+```
+
+## Command Pattern Flow {background-color="#0A9396"}
+
+### Complete Execution Flow
+
+::: {.columns}
+::: {.column width="50%"}
+1. User input triggers command creation
+2. Command object encapsulates the action
+3. CommandInvoker executes the command
+4. Command is pushed onto undo stack
+5. User can undo/redo as needed
+:::
+::: {.column width="50%"}
+```{mermaid}
+sequenceDiagram
+    participant U as User Input
+    participant B as ButtonInputs
+    participant C as MoveCommand
+    participant I as CommandInvoker
+    participant P as PlayerMover
+    
+    U->>B: Button Click
+    B->>C: new MoveCommand()
+    B->>I: ExecuteCommand()
+    I->>C: Execute()
+    C->>P: Move()
+    I->>I: Push to Undo Stack
+```
+:::
+:::
+
+## Other Use Cases in Game Development {background-color="#0A9396"}
+
+### Game Development Applications
+
+The command pattern is versatile and can be applied to many game development scenarios:
+
+## Input System {background-color="#0A9396"}
+
+### Recording and Replaying Input
+
+Record player inputs as command objects to enable:
+
+- Replay functionality for debugging
+- Demo playback
+- Network synchronization
+- Input validation and anti-cheat systems
+
+```csharp
+public class InputCommand : ICommand
+{
+    private InputType m_InputType;
+    private float m_Timestamp;
+    
+    public void Execute()
+    {
+        // Process the input
+    }
+    
+    public void Undo()
+    {
+        // Reverse the input effect
+    }
+}
+```
+
+## Turn-Based Strategy Games {background-color="#0A9396"}
+
+### Planning Multiple Turns
+
+In strategy games, players can plan several moves ahead:
+
+- Queue commands for future execution
+- Preview outcomes before committing
+- Allow players to rearrange their planned moves
+- Execute all planned moves in sequence
+
+```csharp
+public class TurnCommand : ICommand
+{
+    private Unit m_Unit;
+    private Action m_PlannedAction;
+    
+    public void Execute()
+    {
+        m_Unit.PerformAction(m_PlannedAction);
+    }
+    
+    public void Undo()
+    {
+        m_Unit.RevertAction(m_PlannedAction);
+    }
+}
+```
+
+## Level Editor Tools {background-color="#0A9396"}
+
+### Undo/Redo in Editors
+
+Level editors benefit greatly from command patterns:
+
+- Undo/redo for all editor operations
+- History panel showing recent actions
+- Batch operations (macro commands)
+- Save/load editor state
+
+```csharp
+public class PlaceObjectCommand : ICommand
+{
+    private GameObject m_Object;
+    private Vector3 m_Position;
+    
+    public void Execute()
+    {
+        // Place object at position
+    }
+    
+    public void Undo()
+    {
+        // Remove object
+    }
+}
+```
+
+## AI Behavior System {background-color="#0A9396"}
+
+### Queuing AI Actions
+
+AI systems can use commands to:
+
+- Queue actions for execution
+- Prioritize and reorder actions
+- Cancel pending actions
+- Debug AI decision-making
+
+```csharp
+public class AIActionCommand : ICommand
+{
+    private AIAgent m_Agent;
+    private AIAction m_Action;
+    
+    public void Execute()
+    {
+        m_Agent.PerformAction(m_Action);
+    }
+    
+    public void Undo()
+    {
+        m_Agent.CancelAction(m_Action);
+    }
+}
+```
+
+## Network Multiplayer {background-color="#0A9396"}
+
+### Synchronizing Game State
+
+In multiplayer games, commands help:
+
+- Send actions as serializable command objects
+- Replay commands to synchronize late-joining players
+- Handle network lag and packet loss
+- Implement client-side prediction
+
+```csharp
+public class NetworkCommand : ICommand, ISerializable
+{
+    private int m_PlayerId;
+    private CommandType m_Type;
+    private byte[] m_Data;
+    
+    public void Execute()
+    {
+        // Apply network command locally
+    }
+    
+    public void Undo()
+    {
+        // Revert network command
+    }
+}
+```
+
+## Other Contexts {background-color="#0A9396"}
+
+### Beyond Game Development
+
+The command pattern is useful in many other domains:
+
+## Text Editors and IDEs {background-color="#0A9396"}
+
+### Undo/Redo Functionality
+
+Text editors use command patterns extensively:
+
+- Every edit operation is a command
+- Undo/redo stacks
+- Macro recording
+- Batch find/replace operations
+
+## Database Transactions {background-color="#0A9396"}
+
+### Transaction Management
+
+Database systems use command-like patterns:
+
+- Transaction logs
+- Rollback capabilities
+- Atomic operations
+- Audit trails
+
+## GUI Frameworks {background-color="#0A9396"}
+
+### Menu and Button Actions
+
+GUI frameworks often use commands:
+
+- Menu items execute commands
+- Toolbar buttons trigger commands
+- Keyboard shortcuts map to commands
+- Action history and macros
+
+## Remote Procedure Calls {background-color="#0A9396"}
+
+### Distributed Systems
+
+RPC systems benefit from command patterns:
+
+- Serialize commands for network transmission
+- Retry failed operations
+- Idempotent operations
+- Request/response handling
+
+## Summary {background-color="#0A9396"}
+
+### Key Takeaways
+
+The command pattern encapsulates requests as objects, allowing you to:
+
+- Parameterize objects with different requests
+- Queue, log, and undo operations
+- Support macro operations
+- Decouple the invoker from the receiver
+
+It's particularly powerful for implementing undo/redo functionality, queuing operations, and supporting complex workflows in both game development and general software engineering.
+
